@@ -4,6 +4,7 @@
  * Supports multi-account load balancing
  */
 
+import crypto from 'crypto';
 import express from 'express';
 import cors from 'cors';
 import { sendMessage, sendMessageStream, listModels, getModelQuotas } from './cloudcode-client.js';
@@ -49,8 +50,74 @@ async function ensureInitialized() {
 }
 
 // Middleware
-app.use(cors());
+// CORS: by default, only allow same-origin (no cross-origin browsers).
+// This proxy forwards requests using the user's Google OAuth tokens, so
+// allowing arbitrary origins would let any website a user visits run
+// requests against their configured accounts. Operators who need
+// cross-origin access can opt in by setting CORS_ALLOWED_ORIGINS
+// (comma-separated list of origins, or "*" to allow all).
+const corsAllowedOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(o => o.trim())
+    .filter(Boolean);
+
+if (corsAllowedOrigins.length === 0) {
+    // No CORS headers emitted => browsers block cross-origin requests.
+    // Same-origin clients (curl, Claude Code CLI, etc.) are unaffected.
+} else if (corsAllowedOrigins.includes('*')) {
+    app.use(cors());
+} else {
+    app.use(cors({
+        origin: (origin, callback) => {
+            // Allow non-browser clients (no Origin header)
+            if (!origin) return callback(null, true);
+            if (corsAllowedOrigins.includes(origin)) return callback(null, true);
+            return callback(new Error(`Origin ${origin} not allowed by CORS`));
+        }
+    }));
+}
+
 app.use(express.json({ limit: REQUEST_BODY_LIMIT }));
+
+// Optional API-key authentication middleware.
+// If PROXY_API_KEY is set, requests to protected endpoints must include
+// a matching key via "x-api-key", "Authorization: Bearer <key>", or
+// "Authorization: <key>". This prevents other processes on the same
+// machine (or CSRF attacks from browsers) from abusing the proxy.
+const proxyApiKey = process.env.PROXY_API_KEY || '';
+
+function extractRequestApiKey(req) {
+    const headerKey = req.get('x-api-key');
+    if (headerKey) return headerKey.trim();
+    const authHeader = req.get('authorization') || req.get('Authorization');
+    if (authHeader) {
+        const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+        return (match ? match[1] : authHeader).trim();
+    }
+    return '';
+}
+
+function timingSafeEqual(a, b) {
+    const ab = Buffer.from(a, 'utf8');
+    const bb = Buffer.from(b, 'utf8');
+    if (ab.length !== bb.length) return false;
+    return crypto.timingSafeEqual(ab, bb);
+}
+
+function requireApiKey(req, res, next) {
+    if (!proxyApiKey) return next();
+    const provided = extractRequestApiKey(req);
+    if (provided && timingSafeEqual(provided, proxyApiKey)) {
+        return next();
+    }
+    return res.status(401).json({
+        type: 'error',
+        error: {
+            type: 'authentication_error',
+            message: 'Missing or invalid proxy API key. Set the x-api-key header to the value configured in PROXY_API_KEY.'
+        }
+    });
+}
 
 /**
  * Parse error message to extract error type, status code, and user-friendly message
@@ -132,7 +199,7 @@ app.get('/health', async (req, res) => {
  * Returns a table showing remaining quota and reset time for each combination
  * Use ?format=table for ASCII table output, default is JSON
  */
-app.get('/account-limits', async (req, res) => {
+app.get('/account-limits', requireApiKey, async (req, res) => {
     try {
         await ensureInitialized();
         const allAccounts = accountManager.getAllAccounts();
@@ -328,7 +395,7 @@ app.get('/account-limits', async (req, res) => {
 /**
  * Force token refresh endpoint
  */
-app.post('/refresh-token', async (req, res) => {
+app.post('/refresh-token', requireApiKey, async (req, res) => {
     try {
         await ensureInitialized();
         // Clear all caches
@@ -352,14 +419,14 @@ app.post('/refresh-token', async (req, res) => {
 /**
  * List models endpoint (OpenAI-compatible format)
  */
-app.get('/v1/models', (req, res) => {
+app.get('/v1/models', requireApiKey, (req, res) => {
     res.json(listModels());
 });
 
 /**
  * Main messages endpoint - Anthropic Messages API compatible
  */
-app.post('/v1/messages', async (req, res) => {
+app.post('/v1/messages', requireApiKey, async (req, res) => {
     try {
         // Ensure account manager is initialized
         await ensureInitialized();

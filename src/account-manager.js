@@ -7,7 +7,7 @@
 import { readFile, writeFile, mkdir, access } from 'fs/promises';
 import { constants as fsConstants } from 'fs';
 import { dirname } from 'path';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import {
     ACCOUNT_CONFIG_PATH,
     ANTIGRAVITY_DB_PATH,
@@ -113,8 +113,12 @@ export class AccountManager {
      * Extract token from Antigravity's SQLite database
      */
     #extractTokenFromDB(dbPath = ANTIGRAVITY_DB_PATH) {
-        const result = execSync(
-            `sqlite3 "${dbPath}" "SELECT value FROM ItemTable WHERE key = 'antigravityAuthStatus';"`,
+        // dbPath may be supplied via the on-disk accounts config. Use
+        // execFileSync with a separate argv array (no shell) so that any
+        // characters in the path cannot escape into shell metasyntax.
+        const result = execFileSync(
+            'sqlite3',
+            [dbPath, "SELECT value FROM ItemTable WHERE key = 'antigravityAuthStatus';"],
             { encoding: 'utf-8', timeout: 5000 }
         );
 

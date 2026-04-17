@@ -7,8 +7,12 @@ import app from './server.js';
 import { DEFAULT_PORT } from './constants.js';
 
 const PORT = process.env.PORT || DEFAULT_PORT;
+// Bind to loopback by default so the proxy is not exposed on the LAN.
+// Operators can override with HOST=0.0.0.0 (or a specific interface) if
+// they intentionally want to share the proxy on a trusted network.
+const HOST = process.env.HOST || '127.0.0.1';
 
-app.listen(PORT, () => {
+app.listen(PORT, HOST, () => {
     console.log(`
 ╔══════════════════════════════════════════════════════════════╗
 ║           Antigravity Claude Proxy Server                    ║
