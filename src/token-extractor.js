@@ -6,7 +6,7 @@
  * so this approach doesn't require any manual intervention.
  */
 
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import {
     TOKEN_REFRESH_INTERVAL_MS,
     ANTIGRAVITY_AUTH_PORT,
@@ -23,8 +23,12 @@ let tokenExtractedAt = null;
  */
 function extractTokenFromDB() {
     try {
-        const result = execSync(
-            `sqlite3 "${ANTIGRAVITY_DB_PATH}" "SELECT value FROM ItemTable WHERE key = 'antigravityAuthStatus';"`,
+        // Use execFileSync with argument array (no shell) so that any
+        // special characters in the database path cannot be interpreted
+        // as shell metacharacters (command injection).
+        const result = execFileSync(
+            'sqlite3',
+            [ANTIGRAVITY_DB_PATH, "SELECT value FROM ItemTable WHERE key = 'antigravityAuthStatus';"],
             { encoding: 'utf-8', timeout: 5000 }
         );
 
