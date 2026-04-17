@@ -4,24 +4,33 @@ on:
   release:
     types: [published]
 
+# Prevent overlapping publishes for the same release tag.
+concurrency:
+  group: publish-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
-
-      - name: Install dependencies
-        run: npm ci
+          cache: 'npm'
 
       - name: Update version from release tag
-        run: npm version ${{ github.event.release.tag_name }} --no-git-tag-version --allow-same-version
+        run: npm version "${{ github.event.release.tag_name }}" --no-git-tag-version --allow-same-version
 
       - name: Publish to npm
         run: npm publish
